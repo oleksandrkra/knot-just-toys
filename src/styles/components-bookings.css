@@ -1,0 +1,622 @@
+/* src/styles/components-bookings.css
+ *
+ * Bookings-pack component CSS. Pre-copied by the orchestrator before the build
+ * wave (it is brand-agnostic var(--token) CSS). The designer's global.css does
+ * NOT publish these classes — they live here. See references/shared/STYLING.md
+ * § "Component-specific CSS is owned by the component, not the designer".
+ *
+ * Class groups:
+ * - .service-card / .service-grid / .service-card-*  → ServiceCard.astro, services/index.astro
+ * - .booking-filter-bar / .booking-filter-chip*      → services/index.astro (location + category filters)
+ * - .availability-* / .time-slot*                    → AvailabilityCalendar.tsx (week calendar, slots, staff picker)
+ * - .booking-*                                        → BookingForm.tsx (schema-driven form)
+ *
+ * Primary actions (a selected slot, the confirm button) use var(--color-accent)
+ * so the flow matches the site's primary-action styling.
+ *
+ * Direct var(--token) only (no @apply). Fallback chains for sometimes-published
+ * tokens, e.g. var(--color-paper-warm, var(--color-paper, var(--color-cream))).
+ */
+
+/* ── Service grid + card ────────────────────────────────────────────────────── */
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 2rem;
+  transition: opacity 200ms ease;
+}
+body[data-navigating="true"] .service-grid {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.service-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* Cream, NOT paper: paper matches the page background, which made cards
+     read as transparent against the doodle-textured sections. */
+  background: var(--color-cream, #FFFDF8);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  text-decoration: none;
+  color: inherit;
+  transition: transform 280ms ease, box-shadow 280ms ease;
+  box-shadow: var(--shadow-card, 0 4px 16px -8px rgba(0, 0, 0, 0.15));
+}
+.service-card:hover {
+  transform: translateY(-4px);
+}
+.service-card:hover .service-card-image img {
+  transform: scale(1.04);
+}
+
+.service-card-image {
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  background: var(--color-paper-warm, var(--color-surface-secondary, var(--color-cream)));
+}
+.service-card-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 600ms ease;
+}
+
+.service-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem 1rem 1.5rem;
+  flex: 1;
+}
+.service-card-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  line-height: 1.25;
+  color: var(--color-ink);
+}
+.service-card-tagline {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  color: var(--color-ink-soft, var(--color-mute));
+  line-height: 1.45;
+  /* Taglines fall back to the (long) description — clamp so every card foot
+     lines up regardless of copy length. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* Card foot: duration as a soft pill, price as the anchor — replaces the old
+   mute "120 min · €60.00" string that read as an afterthought. */
+.service-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: auto;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--color-rule);
+}
+.service-card-duration {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--color-paper-warm, var(--color-cream));
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  color: var(--color-ink-soft, var(--color-mute));
+  white-space: nowrap;
+}
+.service-card-price {
+  /* margin-left keeps the price right-aligned even when no duration renders */
+  margin-left: auto;
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+/* ── Catalog filters (location + category) ──────────────────────────────────── */
+.booking-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 2rem;
+}
+.booking-filter-chip {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--color-paper, var(--color-cream));
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.booking-filter-chip:hover {
+  border-color: var(--color-ink);
+}
+.booking-filter-chip--active {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-paper);
+}
+
+/* ── Upcoming sessions — the reservation section's lead view ─────────────────
+   The next few bookable dates as one-click cards (UpcomingSlots.tsx), with a
+   link out to the full week calendar for anyone planning further ahead. */
+.upcoming-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+.upcoming-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.875rem;
+}
+.upcoming-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding: 1rem 1.125rem;
+  background: var(--color-paper, var(--color-cream));
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  font-family: var(--font-body);
+  color: var(--color-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+.upcoming-slot:hover {
+  border-color: var(--color-accent);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card, 0 4px 16px -8px rgba(0, 0, 0, 0.15));
+}
+.upcoming-slot-day {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+.upcoming-slot-date {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  line-height: 1.2;
+}
+.upcoming-slot-time {
+  font-size: 0.8125rem;
+  color: var(--color-ink-soft, var(--color-mute));
+}
+.upcoming-slot-spots {
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  color: var(--color-mute);
+}
+.upcoming-slot-spots.is-low {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+.upcoming-slots-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.upcoming-slots-hint {
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  color: var(--color-mute);
+}
+/* .link-arrow (global.css) restyled onto a <button> */
+.upcoming-slots-more {
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+/* ── Availability — week calendar ───────────────────────────────────────────── */
+.availability-calendar {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* Filter row — holds the optional location + staff pickers side by side. */
+.availability-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.availability-filters > * {
+  flex: 1 1 12rem;
+}
+
+/* Location / staff picker (shown only when there's >1 option). */
+.availability-staff {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.availability-staff-label {
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-ink-soft, var(--color-mute));
+}
+.availability-staff-select {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper, var(--color-cream));
+  color: var(--color-ink);
+  box-sizing: border-box;
+}
+.availability-staff-select:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.availability-week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--color-rule);
+}
+.availability-week-label {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  color: var(--color-ink);
+  flex: 1;
+  text-align: center;
+}
+
+.availability-nav-btn {
+  padding: 0.75rem 1rem;
+  background: transparent;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.availability-nav-btn:hover:not(:disabled) {
+  background: var(--color-paper-warm, var(--color-cream));
+  border-color: var(--color-ink);
+}
+.availability-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* The week grid: one column per day — day header on top, that day's time
+   slots (with spots left) stacked directly beneath, so the space under the
+   day rail carries the actual availability. Scrolls sideways when narrow. */
+.availability-week-scroll {
+  overflow-x: auto;
+  /* keep hover-lift shadows from clipping */
+  padding-block: 0.25rem;
+}
+.availability-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(7.25rem, 1fr));
+  gap: 0.75rem;
+}
+.availability-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.availability-col-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 0.625rem;
+  border-bottom: 1px solid var(--color-rule);
+  margin-bottom: 0.25rem;
+}
+.availability-day-name {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-mute);
+}
+.availability-day-num {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.availability-col-empty {
+  text-align: center;
+  padding-top: 0.75rem;
+  color: var(--color-rule);
+}
+.availability-loading,
+.availability-empty,
+.availability-error {
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  color: var(--color-ink-soft, var(--color-mute));
+  padding: 1.5rem 0;
+  text-align: center;
+}
+.availability-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+}
+.availability-error {
+  color: var(--color-error, var(--color-accent));
+}
+
+/* ── Time-slot buttons (stacked time + spots-left inside a day column) ──────── */
+.time-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0.625rem 0.5rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper, var(--color-cream));
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.time-slot-time {
+  font-weight: 500;
+}
+.time-slot-spots {
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  color: var(--color-mute);
+}
+.time-slot-spots--low {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+.time-slot--available {
+  border-color: var(--color-ink);
+}
+.time-slot--available:hover {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-paper);
+}
+.time-slot--available:hover .time-slot-spots {
+  color: var(--color-paper);
+}
+.time-slot--full {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.time-slot--selected {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-paper);
+  font-weight: 600;
+}
+
+/* Back link from the full calendar to the quick-pick dates. */
+.availability-calendar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.availability-back {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  color: var(--color-ink-soft, var(--color-mute));
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+.availability-back:hover {
+  color: var(--color-ink);
+}
+
+/* ── Booking modal — BookingForm floats over the picker so closing it (✕ /
+      backdrop / Esc) drops the visitor exactly where they were. ────────────── */
+.booking-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--color-ink) 45%, transparent);
+  animation: booking-overlay-in 160ms ease;
+}
+.booking-modal {
+  position: relative;
+  width: 100%;
+  max-width: 34rem;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  background: var(--color-paper-warm, var(--color-paper, var(--color-cream)));
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.35);
+  animation: booking-modal-in 200ms ease;
+}
+/* The form IS the modal body — its own border/backing is redundant inside. */
+.booking-modal .booking-form {
+  border: 0;
+  background: transparent;
+}
+.booking-modal-close {
+  position: absolute;
+  top: 0.875rem;
+  right: 0.875rem;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.booking-modal-close:hover {
+  background: color-mix(in srgb, var(--color-ink) 14%, transparent);
+}
+@keyframes booking-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes booking-modal-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── Booking form (schema-driven) ───────────────────────────────────────────── */
+.booking-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 2rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-paper-warm, var(--color-paper, var(--color-cream)));
+}
+
+.booking-form-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--color-rule);
+}
+.booking-form-summary strong {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  color: var(--color-ink);
+}
+.booking-form-summary span {
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  color: var(--color-ink-soft, var(--color-mute));
+}
+.booking-form-change {
+  align-self: flex-start;
+  margin-top: 0.5rem;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: 0.8125rem;
+  color: var(--color-mute);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.booking-form-change:hover {
+  color: var(--color-ink);
+}
+
+.booking-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.booking-label {
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-ink-soft, var(--color-mute));
+}
+.booking-required {
+  color: var(--color-accent);
+}
+
+.booking-input {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper, var(--color-cream));
+  color: var(--color-ink);
+  transition: border-color 150ms ease;
+  box-sizing: border-box;
+}
+.booking-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+textarea.booking-input {
+  resize: vertical;
+  min-height: 6rem;
+}
+
+.booking-error {
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  color: var(--color-error, var(--color-accent));
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-error, var(--color-accent));
+  border-radius: var(--radius-sm);
+}
+
+.booking-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 1rem 2rem;
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  background: var(--color-accent);
+  color: var(--color-paper);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+.booking-cta:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.booking-cta:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

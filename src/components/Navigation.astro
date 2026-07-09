@@ -1,0 +1,124 @@
+---
+import CartBadge from "./CartBadge.tsx";
+import { listStoreCategories } from "../utils/categories";
+import { getGiftCardProduct } from "../utils/gift-cards";
+
+// listStoreCategories() returns [] by default (no seeded categories) and lights
+// up automatically when the merchant creates visible, non-empty categories.
+const navCategories = await listStoreCategories();
+
+// Gift Cards nav link is runtime-gated: the probe returns null unless the Wix
+// Gift Card app is installed + configured. Guard the await (see IMPLEMENTER.MD
+// § "SSR error guards") so a regression can't abort the shared shell render.
+let giftCardsEnabled = false;
+try {
+  giftCardsEnabled = (await getGiftCardProduct()) !== null;
+} catch (err) {
+  console.error("[nav] gift card probe failed:", err);
+}
+
+const path = Astro.url.pathname;
+const isCurrent = (match: boolean) => (match ? "page" : undefined);
+---
+<header class="site-nav" transition:persist="site-nav">
+  <nav class="max-w-6xl mx-auto px-6 flex items-center justify-between gap-6 py-4">
+    <a href="/" class="nav-brand" aria-label="Knot Just Toys — home">
+      <svg class="nav-brand-yarn" viewBox="0 0 40 26" width="38" height="25" aria-hidden="true" focusable="false">
+        <!-- knitting needle through the ball -->
+        <line x1="7" y1="23" x2="30" y2="3" stroke="var(--color-ink)" stroke-width="1.6" stroke-linecap="round" />
+        <circle cx="27.5" cy="5.2" r="1.9" fill="var(--color-ink)" />
+        <!-- yarn ball -->
+        <circle cx="14" cy="13" r="9" fill="var(--color-accent)" />
+        <path d="M6.6 9.6c4.4-3 10.4-3 14.8 0M6.6 16.4c4.4 3 10.4 3 14.8 0M14 4c-4.4 4.4-4.4 13.6 0 18"
+          fill="none" stroke="var(--color-paper)" stroke-width="1.3" stroke-linecap="round" opacity="0.85" />
+        <!-- trailing thread -->
+        <path d="M22.8 16.5c4 2.5 6.5 1 9 2.5s2.5 4 6 3.5" fill="none" stroke="var(--color-accent)" stroke-width="1.4" stroke-linecap="round" />
+      </svg>
+      <span class="nav-brand-name">Knot <em>Just</em> Toys</span>
+    </a>
+
+    <input type="checkbox" id="nav-toggle" class="peer hidden" aria-hidden="true" />
+    <label
+      for="nav-toggle"
+      class="nav-burger md:hidden"
+      aria-label="Toggle navigation"
+    >
+      <span></span>
+      <span></span>
+      <span></span>
+    </label>
+
+    <div
+      class="hidden peer-checked:flex md:flex absolute md:static top-full left-0 right-0 md:right-auto
+             flex-col md:flex-row gap-4 md:gap-8 items-start md:items-center
+             bg-paper md:bg-transparent border-b md:border-0 border-rule px-6 md:px-0 py-6 md:py-0"
+    >
+      <ul class="flex flex-col md:flex-row gap-4 md:gap-1 items-start md:items-center">
+        <li class={`site-nav-item${navCategories.length > 0 ? ' has-submenu' : ''}`}>
+          <a
+            href="/products"
+            class="site-nav-link"
+            data-astro-prefetch="hover"
+            aria-current={isCurrent(path === '/products' || path.startsWith('/category'))}
+            aria-haspopup={navCategories.length > 0 ? 'true' : undefined}
+          >Shop</a>
+          {navCategories.length > 0 && (
+            <ul class="site-nav-submenu" aria-label="Shop categories">
+              <li>
+                <a href="/products" class="site-nav-sublink" data-astro-prefetch="hover">All</a>
+              </li>
+              {navCategories.map((cat) => (
+                <li>
+                  <a
+                    href={`/category/${cat.slug}`}
+                    class="site-nav-sublink"
+                    data-astro-prefetch="hover"
+                    aria-current={isCurrent(path === `/category/${cat.slug}`)}
+                  >{cat.name}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+        <li class="site-nav-item">
+          <a
+            href="/services"
+            class="site-nav-link"
+            data-astro-prefetch="hover"
+            aria-current={isCurrent(path === '/services' || path.startsWith('/services/'))}
+          >Workshops</a>
+        </li>
+        <!-- nav:links -->
+        {giftCardsEnabled && (
+          <li class="site-nav-item">
+            <a
+              href="/gift-cards"
+              class="site-nav-link"
+              data-astro-prefetch="hover"
+              aria-current={isCurrent(path === '/gift-cards')}
+            >Gift Cards</a>
+          </li>
+        )}
+        <li class="site-nav-item">
+          <a
+            href="/about"
+            class="site-nav-link"
+            data-astro-prefetch="hover"
+            aria-current={isCurrent(path === '/about')}
+          >Our Story</a>
+        </li>
+        <li class="site-nav-item">
+          <a
+            href="/faq"
+            class="site-nav-link"
+            data-astro-prefetch="hover"
+            aria-current={isCurrent(path === '/faq')}
+          >FAQ</a>
+        </li>
+      </ul>
+      <div class="nav-actions">
+        <CartBadge client:only="react" />
+      </div>
+    </div>
+  </nav>
+</header>

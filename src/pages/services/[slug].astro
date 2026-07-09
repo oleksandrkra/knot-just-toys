@@ -1,0 +1,439 @@
+---
+// src/pages/services/[slug].astro — SSR workshop detail + client-side booking flow.
+// Two dirs deep inside src/ → import with ../../ (not three ../).
+import Layout from "../../layouts/Layout.astro";
+import SeoTags from "../../components/SeoTags.astro";
+import ServiceBookingFlow from "../../components/ServiceBookingFlow";
+import { services } from "@wix/bookings";
+import { forms } from "@wix/forms";
+import { auth } from "@wix/essentials";
+import { fetchSessionDurations, serviceDuration, formatDuration } from "../../utils/service-durations";
+import { resolveWixImageUrl } from "../../utils/wix-image";
+
+const BOOKING_APP_ID = "13d21c63-b5ec-5912-8397-c3a5ddb27a97";
+const { slug } = Astro.params;
+
+// Carried from the catalog's location selector (when the site has >1 location):
+// the default location the availability picker scopes to. Absent on single-location
+// sites (and on deep links — the picker then defaults to the service's first location).
+const reqUrl = new URL(Astro.request.url);
+const locationId = reqUrl.searchParams.get("locationId") ?? undefined;
+
+let service: any = null;
+try {
+  // Ambient SSR via @wix/essentials. Single service by slug: the .eq() builder
+  // chain on mainSlug.name + appId (the form the @wix/bookings SDK expects).
+  const result = await auth
+    .elevate(services.queryServices)({ conditionalFields: ["STAFF_MEMBER_DETAILS"] })
+    .eq("mainSlug.name", slug)
+    .eq("appId", BOOKING_APP_ID)
+    .limit(1)
+    .find();
+  service = result.items?.[0] ?? null;
+} catch (err) {
+  console.error(`[services/${slug}] detail query failed:`, err);
+}
+
+if (!service) return Astro.redirect("/services", 302);
+
+// Booking-form SCHEMA — the form belongs to the service (service.form._id) in the
+// bookings namespace. Read it server-side and pass the field list to the island.
+// Keep the field's `target` — that is the key createBooking expects in formSubmission.
+let formFields: any[] = [];
+try {
+  const formId = service.form?._id;
+  if (formId) {
+    const res: any = await auth.elevate(forms.getForm)(formId);
+    const form = res?.form ?? res;
+    // Only render field types we can submit as a simple value. Skip complex,
+    // object-valued fields (e.g. a multi-line ADDRESS) — they carry no string
+    // `componentType`, and sending a string for them fails createBooking with
+    // "must be object". The booking enforces only the contact basics
+    // (first_name/last_name/email), so skipping optional complex fields is safe.
+    const RENDERABLE = ["TEXT_INPUT", "PHONE_INPUT", "DROPDOWN"];
+    formFields = (form?.formFields ?? [])
+      .filter(
+        (f: any) =>
+          f.fieldType === "INPUT" &&
+          !f.hidden &&
+          RENDERABLE.includes(f.inputOptions?.stringOptions?.componentType),
+      )
+      .map((f: any) => {
+        const opts = f.inputOptions;
+        const str = opts?.stringOptions;
+        const label =
+          str?.textInputOptions?.label ??
+          str?.dropdownOptions?.label ??
+          str?.phoneInputOptions?.label ??
+          "";
+        return {
+          label,
+          target: opts?.target ?? "",
+          required: opts?.required ?? false,
+          componentType: str?.componentType ?? "TEXT_INPUT",
+          identifier: f.identifier ?? "",
+          options: str?.dropdownOptions?.options?.map((o: any) => ({
+            value: o.value ?? o.label ?? "",
+            label: o.label ?? o.value ?? "",
+          })),
+        };
+      });
+  }
+} catch (err) {
+  console.error(`[services/${slug}] booking form schema failed:`, err);
+}
+
+const formatPrice = (p: any): string | undefined => {
+  if (!p || p.rateType === "NO_FEE") return undefined;
+  if (p.rateType === "FIXED" && p.fixed?.price) {
+    const { value, currency } = p.fixed.price;
+    if (!value) return undefined;
+    return new Intl.NumberFormat("en-IE", { style: "currency", currency: currency ?? "EUR" }).format(Number(value));
+  }
+  return undefined;
+};
+const price = formatPrice(service.payment);
+// CLASS session length lives on the calendar events, not the service record.
+const eventDurations = await fetchSessionDurations([service._id]);
+const duration = serviceDuration(service, eventDurations);
+const imageUrl = resolveWixImageUrl(
+  service.media?.mainMedia?.image ?? service.media?.items?.[0]?.image,
+);
+const serviceName = service.name ?? "Workshop";
+const seoTags = service.seoData?.tags ?? [];
+const hasSeoTags = seoTags.some((t: any) => !t.disabled);
+
+// Staff for the optional instructor picker — carried on the service via the
+// STAFF_MEMBER_DETAILS conditional field (already requested in the query above).
+// Each entry is { staffMemberId, name } — `staffMemberId` is, despite the name,
+// the resource id (the calendar filters availability + books by it). The calendar
+// shows the picker only when there is more than one; empty/absent → "any
+// instructor" (the ANY_RESOURCE fallback).
+const staffMembers = service.staffMemberDetails?.staffMembers ?? [];
+
+// Business locations the service is offered at — sourced from `queryLocations()`
+// (the site's real business locations, whose ids the availability engine
+// recognizes), intersected with the service's own location ids. Availability is
+// scoped to one of these so a multi-location service doesn't return duplicate
+// per-location time slots. Source from `queryLocations()`, NOT from
+// `service.locations` alone: a service's location entry can carry an id the
+// availability engine doesn't recognize, and scoping to it returns zero slots.
+let serviceLocations: { _id: string; name?: string }[] = [];
+try {
+  const locResult: any = await auth.elevate(services.queryLocations)();
+  const businessLocations = locResult?.businessLocations?.locations ?? [];
+  const serviceLocationIds = new Set(
+    (service.locations ?? [])
+      .filter((l: any) => (l.type ?? "BUSINESS") === "BUSINESS")
+      .map((l: any) => l.business?._id ?? l._id)
+      .filter(Boolean),
+  );
+  serviceLocations = businessLocations
+    .filter((l: any) => serviceLocationIds.has(l._id))
+    .map((l: any) => ({ _id: l._id, name: l.business?.name ?? "Location" }));
+} catch (err) {
+  console.error(`[services/${slug}] queryLocations failed:`, err);
+}
+
+const durationLabel = formatDuration(duration);
+// Class capacity — the field is `defaultCapacity` on the service record.
+// Small-group size is a selling point, so it earns a chip + facts row.
+const rawCapacity = service.defaultCapacity ?? service.capacity;
+const capacity: number | undefined =
+  typeof rawCapacity === "number" && rawCapacity > 0 ? rawCapacity : undefined;
+const instructorNames = staffMembers
+  .map((m: any) => m.name)
+  .filter(Boolean)
+  .join(", ");
+const locationNames = serviceLocations
+  .map((l) => l.name)
+  .filter(Boolean)
+  .join(", ");
+// Dashboard-authored descriptions can carry blank-line paragraph breaks.
+const descriptionParas = String(service.description ?? "")
+  .split(/\n+/)
+  .map((t: string) => t.trim())
+  .filter(Boolean);
+---
+
+<Layout
+  title={serviceName}
+  description={service.tagLine ?? service.description}
+  hasSeoTags={hasSeoTags}
+>
+  {hasSeoTags && <SeoTags slot="head" tags={seoTags} />}
+
+  <!-- workshop:hero — the service photo as a full-bleed backdrop in the home
+       hero's style: pulled up behind the sticky nav, left paper scrim for
+       copy legibility, meta chips + anchor CTA down to the reservation band. -->
+  <section class="workshop-hero">
+    {imageUrl && (
+      <img
+        class="workshop-hero-bg"
+        src={imageUrl}
+        alt=""
+        aria-hidden="true"
+        loading="eager"
+        decoding="async"
+        fetchpriority="high"
+      />
+    )}
+    <div class="workshop-hero-scrim" aria-hidden="true"></div>
+    <div class="relative max-w-6xl mx-auto px-6 pt-10 pb-16 md:pt-12 md:pb-24">
+      <a href="/services" class="workshop-hero-back" data-astro-prefetch="hover">← All workshops</a>
+      <div class="flex flex-col gap-4 items-start max-w-2xl mt-8 md:mt-14">
+        <h1 class="font-display text-4xl md:text-6xl leading-tight">{serviceName}</h1>
+        {service.tagLine && (
+          <p class="text-lg text-ink-soft leading-relaxed max-w-prose">{service.tagLine}</p>
+        )}
+        <div class="workshop-meta">
+          {durationLabel && <span class="workshop-chip">{durationLabel}</span>}
+          {capacity && <span class="workshop-chip">Groups of {capacity} max</span>}
+          {price && <span class="workshop-chip workshop-chip--price">{price}</span>}
+        </div>
+        <a href="#reserve" class="btn btn-primary mt-3">Reserve a spot</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- workshop:about — description prose + an "at a glance" facts card. -->
+  <section class="texture-loops">
+    <div class="max-w-6xl mx-auto px-6 py-16 md:py-20 workshop-body">
+      <div class="flex flex-col gap-4 items-start max-w-prose">
+        <p class="eyebrow">About this workshop</p>
+        <h2 class="font-display text-3xl md:text-4xl leading-tight">What to expect</h2>
+        {descriptionParas.length > 0 ? (
+          descriptionParas.map((text: string) => (
+            <p class="text-ink-soft leading-relaxed">{text}</p>
+          ))
+        ) : (
+          <p class="text-ink-soft leading-relaxed">
+            {service.tagLine ?? "A hands-on, small-group session — all materials provided."}
+          </p>
+        )}
+      </div>
+      <aside class="workshop-facts" aria-label="Workshop details">
+        <h3 class="workshop-facts-title">At a glance</h3>
+        <dl>
+          {durationLabel && (
+            <div class="fact-row">
+              <dt>Length</dt>
+              <dd>{durationLabel}</dd>
+            </div>
+          )}
+          {price && (
+            <div class="fact-row">
+              <dt>Price</dt>
+              <dd>{price} per person</dd>
+            </div>
+          )}
+          {capacity && (
+            <div class="fact-row">
+              <dt>Group size</dt>
+              <dd>Up to {capacity}</dd>
+            </div>
+          )}
+          {instructorNames && (
+            <div class="fact-row">
+              <dt>Taught by</dt>
+              <dd>{instructorNames}</dd>
+            </div>
+          )}
+          {locationNames && (
+            <div class="fact-row">
+              <dt>Where</dt>
+              <dd>{locationNames}</dd>
+            </div>
+          )}
+          <div class="fact-row">
+            <dt>Materials</dt>
+            <dd>All provided</dd>
+          </div>
+        </dl>
+      </aside>
+    </div>
+  </section>
+
+  <!-- workshop:reserve — warm full-bleed band; leads with the next available
+       dates (UpcomingSlots inside ServiceBookingFlow), calendar one click away. -->
+  <section id="reserve" class="booking-band texture-stitch">
+    <div class="max-w-6xl mx-auto px-6 py-16 md:py-20 flex flex-col gap-10">
+      <div class="flex flex-col gap-4 max-w-prose">
+        <h2 class="font-display text-3xl md:text-4xl leading-tight">Reserve your spot</h2>
+        <p class="text-mute leading-relaxed">
+          These are the next dates with places left — groups stay small, so they go quickly.
+        </p>
+      </div>
+      <div class="booking-panel">
+        <ServiceBookingFlow
+          service={service}
+          serviceName={serviceName}
+          serviceType={service.type ?? "CLASS"}
+          fields={formFields}
+          staffMembers={staffMembers}
+          locations={serviceLocations}
+          locationId={locationId}
+          client:only="react"
+        />
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<style>
+  /* Workshop-detail decorative styling only — tokens via var(); shared
+     component classes (.upcoming-slot*, .availability-*, .booking-*) stay in
+     src/styles/components-bookings.css. */
+
+  /* ── Hero: the workshop photo as a full-bleed backdrop ────────────────────
+     Same treatment as the home hero: pulled up behind the sticky nav (74px ≈
+     nav height incl. the wave strip) so the transparent wave edge sits over
+     the image; left→right paper scrim keeps the copy crisp. */
+  .workshop-hero {
+    position: relative;
+    overflow: hidden;
+    margin-top: -74px;
+    padding-top: 74px;
+    background-color: var(--color-paper-warm);
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .workshop-hero-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 72% center;
+  }
+  .workshop-hero-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      var(--color-paper) 6%,
+      color-mix(in srgb, var(--color-paper) 84%, transparent) 42%,
+      color-mix(in srgb, var(--color-paper) 26%, transparent) 68%,
+      color-mix(in srgb, var(--color-paper) 8%, transparent) 100%
+    );
+  }
+  @media (max-width: 47.9rem) {
+    /* One column: the copy overlays the image, so the wash must cover more. */
+    .workshop-hero-scrim {
+      background: linear-gradient(
+        90deg,
+        var(--color-paper) 10%,
+        color-mix(in srgb, var(--color-paper) 88%, transparent) 62%,
+        color-mix(in srgb, var(--color-paper) 62%, transparent) 100%
+      );
+    }
+  }
+  .workshop-hero-back {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-ink-soft);
+    transition: color 160ms ease;
+  }
+  .workshop-hero-back:hover {
+    color: var(--color-ink);
+  }
+
+  /* Meta chips: duration / group size / price on a translucent paper backing
+     so they read over whatever the photo puts behind them. */
+  .workshop-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+  }
+  .workshop-chip {
+    padding: 0.375rem 0.875rem;
+    border: 1px solid color-mix(in srgb, var(--color-mute) 45%, var(--color-rule));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-paper) 78%, transparent);
+    font-size: 0.8125rem;
+    color: var(--color-ink-soft);
+    white-space: nowrap;
+  }
+  .workshop-chip--price {
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  /* ── About: prose + facts card, side by side from md up ─────────────────── */
+  .workshop-body {
+    display: grid;
+    gap: 3rem;
+    align-items: start;
+  }
+  @media (min-width: 48rem) {
+    .workshop-body {
+      grid-template-columns: minmax(0, 1fr) 20rem;
+      gap: 4rem;
+    }
+  }
+  .workshop-facts {
+    background: var(--color-cream);
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .workshop-facts-title {
+    font-family: var(--font-display);
+    font-size: 1.125rem;
+  }
+  .fact-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-block: 0.75rem;
+    border-top: 1px solid var(--color-rule);
+  }
+  .fact-row dt {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-mute);
+    align-self: center;
+  }
+  .fact-row dd {
+    margin: 0;
+    text-align: right;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+
+  /* ── Reservation band: warm full-bleed (home workshops-band treatment);
+        the flow sits in a paper panel so it pops off the band. ────────────── */
+  .booking-band {
+    background-color: var(--color-paper-warm);
+    border-block: 1px solid var(--color-rule);
+    /* Anchor target: land below the sticky nav, not underneath it. */
+    scroll-margin-top: 84px;
+  }
+  .booking-panel {
+    background: var(--color-paper);
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-lg);
+    padding: 1.25rem;
+  }
+  @media (min-width: 48rem) {
+    .booking-panel {
+      padding: 2rem 2.5rem;
+    }
+  }
+  /* The panel spans the band, but full-width form inputs read poorly —
+     keep the (schema-driven) form itself at reading width, centered. */
+  .booking-panel :global(.booking-form) {
+    max-width: var(--container-3xl);
+    margin-inline: auto;
+  }
+</style>

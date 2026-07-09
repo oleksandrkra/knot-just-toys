@@ -1,0 +1,197 @@
+---
+// src/pages/services/index.astro — SSR workshops listing grid (CLASS services).
+// One dir deep inside src/pages → ../../ reaches src/. Brand copy adapted for
+// Knot Just Toys' master-class workshops; SSR data wiring kept intact.
+//
+// Optional catalog filters (both auto-skip when there's nothing to filter):
+//   location — a location selector, shown ONLY when the site has >1 location
+//              (business + custom + customer). The choice is carried as
+//              ?locationId (+?locationType) into both the services query and the
+//              detail page's availability.
+//   category — a category filter bar, shown ONLY when >1 category exists. Carried
+//              as ?category and merged into the services query.
+// Both are plain links that re-SSR with query params — no client JS on the catalog.
+import Layout from "../../layouts/Layout.astro";
+import ServiceCard from "../../components/ServiceCard.astro";
+import { services, categoriesV2 } from "@wix/bookings";
+import { auth } from "@wix/essentials";
+import { fetchSessionDurations, serviceDuration } from "../../utils/service-durations";
+import { resolveWixImageUrl } from "../../utils/wix-image";
+
+// Wix Bookings app id — the base filter must scope queryServices to it.
+const BOOKING_APP_ID = "13d21c63-b5ec-5912-8397-c3a5ddb27a97";
+
+const reqUrl = new URL(Astro.request.url);
+const selectedCategory = reqUrl.searchParams.get("category") ?? "";
+const selectedLocation = reqUrl.searchParams.get("locationId") ?? "";
+const selectedLocationType = reqUrl.searchParams.get("locationType") ?? "";
+
+// ── Services filter (appId + optional category + optional location) ─────────
+const filter: Record<string, any> = { appId: BOOKING_APP_ID };
+if (selectedCategory) filter["category.id"] = { $eq: selectedCategory };
+if (selectedLocation === "custom") filter["locations.type"] = { $hasSome: ["CUSTOM"] };
+else if (selectedLocation === "customer") filter["locations.type"] = { $hasSome: ["CUSTOMER"] };
+else if (selectedLocation) filter["locations.business.id"] = { $hasSome: [selectedLocation] };
+
+// ── Catalog reads — three INDEPENDENT queries, fetched concurrently ─────────
+// Ambient @wix/astro SSR client via @wix/essentials — do NOT build
+// createClient({ auth: OAuthStrategy({ clientId: import.meta.env.* }) }); that env
+// var is client-only and undefined at server render → 500. Each read is
+// individually non-fatal (a failure degrades only its own piece).
+const [servicesResult, locResult, catResult] = await Promise.all([
+  auth
+    .elevate(services.queryServices)({ query: { filter, paging: { limit: 100 } }, conditionalFields: ["STAFF_MEMBER_DETAILS"] })
+    .find()
+    .catch((err: any) => { console.error("[services] listing query failed:", err); return null; }),
+  auth.elevate(services.queryLocations)().catch((err: any) => { console.error("[services] queryLocations failed:", err); return null; }),
+  auth.elevate(categoriesV2.queryCategories)().find().catch((err: any) => { console.error("[services] queryCategories failed:", err); return null; }),
+]);
+
+const serviceList: any[] = (servicesResult?.items ?? []).filter((s: any) => !s.hidden);
+// Catalog order: cheapest first (beginner → advanced tracks the price here);
+// unpriced services sink to the end.
+serviceList.sort((a: any, b: any) => {
+  const cost = (s: any) => Number(s.payment?.fixed?.price?.value ?? Infinity);
+  return cost(a) - cost(b);
+});
+
+// CLASS session lengths live on the calendar events, not the service record —
+// one batched lookup for the whole grid (see utils/service-durations.ts).
+const eventDurations = await fetchSessionDurations(serviceList.map((s) => s._id));
+
+// Locations — auto-skip the selector when ≤1 (business + custom + customer).
+const businessLocations: any[] = locResult?.businessLocations?.locations ?? [];
+const hasCustomLocations: boolean = locResult?.customLocations?.exists ?? false;
+const hasCustomerLocations: boolean = locResult?.customerLocations?.exists ?? false;
+const locationCount =
+  businessLocations.length + (hasCustomLocations ? 1 : 0) + (hasCustomerLocations ? 1 : 0);
+const showLocationSelector = locationCount > 1;
+
+// Categories — non-fatal; show the bar only when >1 (a fresh site has one default).
+const categories: any[] = catResult?.items ?? [];
+const showCategoryBar = categories.length > 1;
+
+// Build a /services href preserving the current selection, applying overrides.
+const hrefWith = (patch: Record<string, string | null>): string => {
+  const p = new URLSearchParams();
+  if (selectedCategory) p.set("category", selectedCategory);
+  if (selectedLocation) {
+    p.set("locationId", selectedLocation);
+    if (selectedLocationType) p.set("locationType", selectedLocationType);
+  }
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) p.delete(k);
+    else p.set(k, v);
+  }
+  if (patch.locationId === null) p.delete("locationType");
+  const qs = p.toString();
+  return qs ? `/services?${qs}` : "/services";
+};
+
+// Is a filter narrowing the list right now? Drives the empty-state copy.
+const filterActive = Boolean(selectedCategory || selectedLocation);
+
+const getSlug = (s: any): string => s.mainSlug?.name ?? s.supportedSlugs?.[0]?.name ?? s._id;
+const formatPrice = (s: any): string | undefined => {
+  const p = s.payment;
+  if (!p || p.rateType === "NO_FEE") return undefined;
+  if (p.rateType === "FIXED" && p.fixed?.price) {
+    const { value, currency } = p.fixed.price;
+    if (!value) return undefined;
+    return new Intl.NumberFormat("en-IE", { style: "currency", currency: currency ?? "EUR" }).format(Number(value));
+  }
+  return undefined;
+};
+const locationName = (loc: any): string => loc?.business?.name ?? loc?.calculatedAddress?.city ?? "Location";
+
+// Photographic hero backdrop — the first workshop image (same .shop-hero
+// treatment as /products; the left-heavy scrim keeps the title crisp whatever
+// the crop). Absent images degrade to the plain texture band.
+const heroImage = serviceList
+  .map((s: any) => resolveWixImageUrl(s.media?.mainMedia?.image ?? s.media?.items?.[0]?.image))
+  .find(Boolean);
+---
+
+<Layout title="Workshops" description="Hands-on knitting and crochet master-classes — learn the craft, one loop at a time.">
+  <section class="pt-16 pb-10 texture-loops shop-hero nav-tuck">
+    {heroImage && (
+      <img class="shop-hero-img" src={heroImage} alt="" aria-hidden="true" decoding="async" />
+    )}
+    {heroImage && <div class="shop-hero-scrim" aria-hidden="true"></div>}
+    <div class="max-w-6xl mx-auto px-6 shop-hero-content flex flex-col gap-4 items-start">
+      <h1 class="font-display text-4xl md:text-5xl leading-tight">The Workshops</h1>
+      <p class="text-lg text-mute leading-relaxed max-w-prose">
+        Small-group knitting and crochet classes — pull up a chair and leave with something you made.
+      </p>
+    </div>
+  </section>
+
+  <section class="texture-stitch border-t border-rule pb-24">
+    <div class="max-w-6xl mx-auto px-6 pt-12">
+    {
+      showLocationSelector && (
+        <nav class="booking-filter-bar" aria-label="Filter by location">
+          <a href={hrefWith({ locationId: null })} class={`booking-filter-chip${selectedLocation ? "" : " booking-filter-chip--active"}`}>All locations</a>
+          {businessLocations.map((loc: any) => (
+            <a
+              href={hrefWith({ locationId: loc._id, locationType: "BUSINESS" })}
+              class={`booking-filter-chip${selectedLocation === loc._id ? " booking-filter-chip--active" : ""}`}
+            >
+              {locationName(loc)}
+            </a>
+          ))}
+          {hasCustomLocations && (
+            <a href={hrefWith({ locationId: "custom", locationType: "CUSTOM" })} class={`booking-filter-chip${selectedLocation === "custom" ? " booking-filter-chip--active" : ""}`}>Custom location</a>
+          )}
+          {hasCustomerLocations && (
+            <a href={hrefWith({ locationId: "customer", locationType: "CUSTOMER" })} class={`booking-filter-chip${selectedLocation === "customer" ? " booking-filter-chip--active" : ""}`}>My location</a>
+          )}
+        </nav>
+      )
+    }
+
+    {
+      showCategoryBar && (
+        <nav class="booking-filter-bar" aria-label="Filter by category">
+          <a href={hrefWith({ category: null })} class={`booking-filter-chip${selectedCategory ? "" : " booking-filter-chip--active"}`}>All</a>
+          {categories.map((cat: any) => (
+            <a
+              href={hrefWith({ category: cat._id })}
+              class={`booking-filter-chip${selectedCategory === cat._id ? " booking-filter-chip--active" : ""}`}
+            >
+              {cat.name ?? "Category"}
+            </a>
+          ))}
+        </nav>
+      )
+    }
+
+    {
+      serviceList.length === 0 ? (
+        <p class="text-mute">
+          {filterActive
+            ? "No workshops match your selection — try a different filter."
+            : "Workshops coming soon — check back shortly."}
+        </p>
+      ) : (
+        <div class="service-grid">
+          {serviceList.map((s) => (
+            <ServiceCard
+              id={s._id}
+              slug={getSlug(s)}
+              name={s.name ?? "Untitled"}
+              tagLine={s.tagLine ?? s.description}
+              durationMinutes={serviceDuration(s, eventDurations)}
+              price={formatPrice(s)}
+              imageUrl={resolveWixImageUrl(s.media?.mainMedia?.image ?? s.media?.items?.[0]?.image) ?? undefined}
+              type={s.type ?? "CLASS"}
+              locationId={selectedLocation || undefined}
+              locationType={selectedLocationType || undefined}
+            />
+          ))}
+        </div>
+      )
+    }
+    </div>
+  </section>
+</Layout>

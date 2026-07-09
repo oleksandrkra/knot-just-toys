@@ -1,0 +1,72 @@
+---
+const year = new Date().getFullYear();
+
+// Category slugs are stable on this site (see AGENTS.md); the nav derives them
+// live, but the footer keeps a static map to stay cheap in the shared shell.
+const shopLinks = [
+  { href: "/products", label: "All products" },
+  { href: "/category/amigurumi-toys", label: "Amigurumi toys" },
+  { href: "/category/home-decor", label: "Home & decor" },
+  { href: "/category/tools-materials", label: "Tools & materials" },
+];
+const learnLinks = [
+  { href: "/services", label: "Workshops" },
+  { href: "/faq", label: "FAQ" },
+];
+const aboutLinks = [
+  { href: "/about", label: "Our story" },
+  { href: "/cart", label: "Cart" },
+];
+---
+<footer class="site-footer" transition:persist="site-footer">
+  <div class="site-footer-rings" aria-hidden="true"></div>
+  <div class="relative max-w-6xl mx-auto px-6 pt-20 pb-12 grid grid-cols-1 md:grid-cols-[1.6fr_1fr_1fr_1fr] gap-10 md:gap-8">
+    <div class="flex flex-col gap-4 items-start max-w-prose">
+      <a href="/" class="footer-brand" aria-label="Knot Just Toys — home">
+        <svg class="footer-brand-yarn" viewBox="0 0 40 26" width="38" height="25" aria-hidden="true" focusable="false">
+          <line x1="7" y1="23" x2="30" y2="3" stroke="var(--color-paper)" stroke-opacity="0.7" stroke-width="1.6" stroke-linecap="round" />
+          <circle cx="27.5" cy="5.2" r="1.9" fill="var(--color-paper)" fill-opacity="0.7" />
+          <circle cx="14" cy="13" r="9" fill="var(--color-accent)" />
+          <path d="M6.6 9.6c4.4-3 10.4-3 14.8 0M6.6 16.4c4.4 3 10.4 3 14.8 0M14 4c-4.4 4.4-4.4 13.6 0 18"
+            fill="none" stroke="var(--color-ink)" stroke-width="1.3" stroke-linecap="round" opacity="0.55" />
+          <path d="M22.8 16.5c4 2.5 6.5 1 9 2.5s2.5 4 6 3.5" fill="none" stroke="var(--color-accent)" stroke-width="1.4" stroke-linecap="round" />
+        </svg>
+        <span class="footer-brand-name">Knot <em>Just</em> Toys</span>
+      </a>
+      <p class="text-sm leading-relaxed">
+        Handmade knitted toys, amigurumi, and cozy home pieces — stitched with
+        yarn and a whole lot of heart.
+      </p>
+    </div>
+    <nav aria-label="Shop">
+      <h3 class="footer-heading">Shop</h3>
+      <ul class="flex flex-col gap-2.5">
+        {shopLinks.map((l) => (
+          <li><a href={l.href} class="footer-link" data-astro-prefetch="hover">{l.label}</a></li>
+        ))}
+      </ul>
+    </nav>
+    <nav aria-label="Learn">
+      <h3 class="footer-heading">Learn</h3>
+      <ul class="flex flex-col gap-2.5">
+        {learnLinks.map((l) => (
+          <li><a href={l.href} class="footer-link" data-astro-prefetch="hover">{l.label}</a></li>
+        ))}
+      </ul>
+    </nav>
+    <nav aria-label="About">
+      <h3 class="footer-heading">About</h3>
+      <ul class="flex flex-col gap-2.5">
+        {aboutLinks.map((l) => (
+          <li><a href={l.href} class="footer-link" data-astro-prefetch="hover">{l.label}</a></li>
+        ))}
+      </ul>
+    </nav>
+  </div>
+  <div class="relative max-w-6xl mx-auto px-6 pb-10">
+    <div class="footer-bottom">
+      <p>© {year} Knot Just Toys. All rights reserved.</p>
+      <p>Made by hand, one loop at a time.</p>
+    </div>
+  </div>
+</footer>
